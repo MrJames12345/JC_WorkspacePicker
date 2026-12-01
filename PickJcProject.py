@@ -33,14 +33,24 @@ else:
 os.chdir(base_path)
 logger.info(f"Base path and CWD: {base_path}")
 
+try:
+    app_settings = utils.load_settings(base_path)
+    EXCLUDED_PROJECTS = {name.lower() for name in app_settings.get("exclusions", [])}
+except Exception as e:
+    logger.warn(f"Failed to load settings.json exclusions: {e}")
+    EXCLUDED_PROJECTS = set()
+
 def get_jc_projects():
-    """Get list of folders in C:\\repo starting with JC_"""
+    """Get list of folders in C:\\repo starting with JC_, excluding any in settings.json exclusions"""
     projects = []
     try:
-        logger.info(f"Scanning '{REPO_DIR}' for JC_ projects...")
+        logger.info(f"Scanning '{REPO_DIR}' for JC_ projects (exclusions={sorted(EXCLUDED_PROJECTS)})...")
         if os.path.exists(REPO_DIR):
             for d in os.listdir(REPO_DIR):
                 if d.startswith("JC_") and os.path.isdir(os.path.join(REPO_DIR, d)):
+                    if d.lower() in EXCLUDED_PROJECTS:
+                        logger.info(f"Excluding project folder: '{d}'")
+                        continue
                     projects.append(d)
         logger.info(f"Discovered {len(projects)} JC_ project folders in '{REPO_DIR}'")
     except Exception as e:
@@ -48,10 +58,30 @@ def get_jc_projects():
         print(f"Error listing projects: {e}")
     return [ALL_OPTION] + sorted(projects)
 
-def open_project(name):
-    """Open the project in JC_TheGoodWorkStation"""
+def open_project(name, *, research_station=False):
+    """Open the project in JC_TheGoodWorkStation (default) or JC_TheGoodResearchStation (Shift+Click / Right-Click)."""
     try:
-        logger.info(f"open_project called: name='{name}'")
+        logger.info(f"open_project called: name='{name}', research_station={research_station}")
+
+        if research_station:
+            if name == ALL_OPTION:
+                folder_target = REPO_DIR
+            else:
+                direct_folder = os.path.join(REPO_DIR, name)
+                if os.path.isdir(direct_folder):
+                    folder_target = direct_folder
+                else:
+                    resolved = utils.resolve_project_target(REPO_DIR, name)
+                    folder_target = os.path.dirname(resolved) if resolved and os.path.isfile(resolved) else resolved
+            if folder_target:
+                logger.info(f"Opening '{name}' in JC_TheGoodResearchStation -> {folder_target}")
+                if utils.launch_jc_thegoodresearchstation(folder_target):
+                    logger.info("Research Station launched, closing window")
+                    if root:
+                        root.destroy()
+            else:
+                logger.warn(f"No Working Folder found for project: '{name}'")
+            return
 
         if name == ALL_OPTION:
             # The All option opens the #AllApps workspace, falling back to the repo folder.
@@ -66,7 +96,7 @@ def open_project(name):
         # Use common util to resolve the target (workspace or folder)
         target = utils.resolve_project_target(REPO_DIR, name)
         logger.info(f"Resolved target for '{name}': {target}")
-        
+
         if target:
             if utils.launch_jc_thegoodworkstation(target):
                 # Close the dashboard after launching
@@ -181,11 +211,43 @@ def create_dashboard():
             btn.grid(row=row, column=col, padx=PADDING_X, pady=PADDING_Y)
 
             def on_click(e, p=project):
-                logger.info(f"Tile click: project='{p}'")
-                open_project(p)
+                is_shift = bool(e.state & 0x1)
+                logger.info(f"Tile click: project='{p}', shift={is_shift}")
+                open_project(p, research_station=is_shift)
+                return "break"
+
+            def on_shift_click(e, p=project):
+                logger.info(f"Tile Shift+Click (Research Station): project='{p}'")
+                open_project(p, research_station=True)
+                return "break"
+
+            def on_right_click(e, p=project):
+                menu = tk.Menu(
+                    root,
+                    tearoff=0,
+                    bg="#2E2E2E",
+                    fg="white",
+                    activebackground="#0D9488",
+                    activeforeground="white",
+                    font=("Segoe UI", 9, "bold"),
+                )
+                menu.add_command(
+                    label="Open in JC_TheGoodWorkStation",
+                    command=lambda proj=p: open_project(proj, research_station=False),
+                )
+                menu.add_command(
+                    label="Open in JC_TheGoodResearchStation",
+                    command=lambda proj=p: open_project(proj, research_station=True),
+                )
+                try:
+                    menu.tk_popup(e.x_root, e.y_root)
+                finally:
+                    menu.grab_release()
                 return "break"
 
             btn.bind("<Button-1>", on_click)
+            btn.bind("<Shift-Button-1>", on_shift_click)
+            btn.bind("<Button-3>", on_right_click)
 
             # Add hover effect
             def on_enter(e, b=btn, bg=hover_bg):

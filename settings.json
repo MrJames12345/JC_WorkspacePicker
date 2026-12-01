@@ -14,5 +14,9 @@
             "width": 2155,
             "height": 1639
         }
+    ],
+    "exclusions": [
+        "JC_TheGoodResearchStation",
+        "JC_TheGoodWorkStation"
     ]
 }

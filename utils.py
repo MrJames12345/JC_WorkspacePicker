@@ -341,6 +341,24 @@ def launch_jc_thegoodworkstation(target_path=None):
         log_error(f"Error launching JC_TheGoodWorkStation: {e}")
         return False
 
+
+def launch_jc_thegoodresearchstation(target_path=None):
+    """Launch JC_TheGoodResearchStation via JC_TheGoodResearchStation.vbs with optional Working Folder path"""
+    try:
+        vbs_path = r"C:\repo\JC_TheGoodResearchStation\JC_TheGoodResearchStation.vbs"
+        log_info(f"Launching JC_TheGoodResearchStation: {vbs_path} (target: {target_path})")
+        if not os.path.exists(vbs_path):
+            log_error(f"JC_TheGoodResearchStation script not found at: {vbs_path}")
+            return False
+        if target_path:
+            subprocess.Popen(f'wscript.exe "{vbs_path}" "{target_path}"', shell=True)
+        else:
+            subprocess.Popen(f'wscript.exe "{vbs_path}"', shell=True)
+        return True
+    except Exception as e:
+        log_error(f"Error launching JC_TheGoodResearchStation: {e}")
+        return False
+
 def _normalize_window_geometries(raw_geom):
     """Normalize windowOpenGeometry from settings.json into a list of geometry dicts."""
     items = raw_geom if isinstance(raw_geom, list) else ([raw_geom] if isinstance(raw_geom, dict) else [])
@@ -392,11 +410,14 @@ def load_settings(base_path):
 
     profile_command_key = "commandChrome" if browser_to_use == "chrome" else "commandEdge"
     geoms = _normalize_window_geometries(settings.get("windowOpenGeometry"))
-    log_info(f"Settings loaded: browserToUser='{browser_to_use}', windowOpenGeometry={geoms}")
+    raw_exclusions = settings.get("exclusions", [])
+    exclusions = [str(item).strip() for item in raw_exclusions if isinstance(item, str) and item.strip()] if isinstance(raw_exclusions, list) else []
+    log_info(f"Settings loaded: browserToUser='{browser_to_use}', windowOpenGeometry={geoms}, exclusions={exclusions}")
     return {
         "browser_to_use": browser_to_use,
         "profile_command_key": profile_command_key,
         "window_open_geometry": geoms,
+        "exclusions": exclusions,
     }
 
 

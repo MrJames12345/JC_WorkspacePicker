@@ -27,7 +27,7 @@ Run `PickJcProject.vbs` to launch the dashboard without a console window.
 Press `Esc` to close the dashboard.
 
 ### Features
-- Scans `C:\repo` for all folders starting with `JC_`.
+- Scans `C:\repo` for all folders starting with `JC_`, excluding any folder names listed in `settings.json`'s `exclusions` array (e.g. `JC_TheGoodResearchStation`, `JC_TheGoodWorkStation`).
 - Premium dark theme UI with hover effects.
 - Type to search: start typing any characters to filter projects in real-time. Press `Enter` to open the first match, or `Esc` to clear search / exit.
 - Automatically positions on the second monitor.
