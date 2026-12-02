@@ -17,6 +17,8 @@
     ],
     "exclusions": [
         "JC_TheGoodResearchStation",
-        "JC_TheGoodWorkStation"
+        "JC_TheGoodWorkStation",
+        "JC_TheGoodTaskStation",
+        "JC_TheGoodStationRemote"
     ]
 }
