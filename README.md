@@ -32,3 +32,21 @@ Press `Esc` to close the dashboard.
 - Type to search: start typing any characters to filter projects in real-time. Press `Enter` to open the first match, or `Esc` to clear search / exit.
 - Automatically positions on the second monitor.
 - Opens the `.code-workspace` file if present, otherwise opens the folder.
+
+---
+
+## PickResearch Dashboard
+
+A simple dashboard to quickly pick and open saved research workspaces in `JC_TheGoodResearchStation`.
+
+### Usage
+Run `PickResearch.vbs` to launch the dashboard without a console window.
+Press `Esc` to close the dashboard.
+
+### Features
+- Loads the workspaces saved in `JC_TheGoodResearchStation` (`C:\repo\JC_TheGoodResearchStation\.research-station\dashboard.db`, read-only).
+- Dark theme UI with Research Station green hover accents and a footer showing each workspace's Working Folder path on hover.
+- Type to search: start typing any characters to filter workspaces in real-time. Press `Enter` to open the first match, or `Esc` to clear search / exit.
+- Right-click any tile to open in `JC_TheGoodResearchStation` or open its Working Folder in File Explorer.
+- Automatically positions on the second monitor.
+- Supports direct CLI launch (e.g., `PickResearch.vbs Visa`).

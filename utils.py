@@ -11,6 +11,8 @@ import threading
 import math
 import ctypes
 from ctypes import wintypes
+from pathlib import Path
+import sqlite3
 
 DEFAULT_BROWSER_WINDOW_GEOMETRIES = [
     {
@@ -342,16 +344,89 @@ def launch_jc_thegoodworkstation(target_path=None):
         return False
 
 
-def launch_jc_thegoodresearchstation(target_path=None):
-    """Launch JC_TheGoodResearchStation via JC_TheGoodResearchStation.vbs with optional Working Folder path"""
+RESEARCH_STATION_DIR = r"C:\repo\JC_TheGoodResearchStation"
+RESEARCH_STATION_DB_PATH = os.path.join(RESEARCH_STATION_DIR, ".research-station", "dashboard.db")
+RESEARCH_STATION_ICON_PATH = os.path.join(RESEARCH_STATION_DIR, "assets", "research_station.ico")
+
+
+def load_research_station_workspaces(db_path=None):
+    """Load saved workspaces from JC_TheGoodResearchStation's SQLite database (read-only)."""
+    target_db = os.path.abspath(db_path or RESEARCH_STATION_DB_PATH)
+    log_info(f"Loading JC_TheGoodResearchStation workspaces from: {target_db}")
+    if not os.path.exists(target_db):
+        log_warn(f"JC_TheGoodResearchStation database not found at: {target_db}")
+        return []
+
+    conn = None
     try:
-        vbs_path = r"C:\repo\JC_TheGoodResearchStation\JC_TheGoodResearchStation.vbs"
+        db_uri = f"{Path(target_db).resolve().as_uri()}?mode=ro"
+        try:
+            conn = sqlite3.connect(db_uri, uri=True, timeout=5.0)
+            conn.execute("PRAGMA query_only = ON")
+        except sqlite3.OperationalError as ro_err:
+            # WAL databases without an existing -shm file may need a non-URI connect before query_only
+            log_warn(f"Read-only URI connect failed ({ro_err}); retrying with PRAGMA query_only = ON")
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = None
+            conn = sqlite3.connect(target_db, timeout=5.0)
+            conn.execute("PRAGMA query_only = ON")
+
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT name, folders FROM workspaces ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+
+        workspaces = []
+        for row in rows:
+            ws_name = str(row["name"] or "").strip()
+            if not ws_name:
+                continue
+            folders = []
+            raw_folders = row["folders"]
+            if raw_folders:
+                try:
+                    parsed = json.loads(raw_folders)
+                    if isinstance(parsed, list):
+                        folders = [str(f).strip() for f in parsed if isinstance(f, str) and f.strip()]
+                except Exception as parse_err:
+                    log_warn(f"Could not parse folders JSON for research workspace '{ws_name}': {parse_err}")
+            workspaces.append({
+                "name": ws_name,
+                "folders": folders,
+                "working_folder": folders[0] if folders else "",
+            })
+
+        log_info(f"Loaded {len(workspaces)} workspace(s) from JC_TheGoodResearchStation")
+        return workspaces
+    except Exception as e:
+        log_error(f"Error loading JC_TheGoodResearchStation workspaces: {e}")
+        return []
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def launch_jc_thegoodresearchstation(target_path=None):
+    """Launch JC_TheGoodResearchStation via JC_TheGoodResearchStation.vbs with optional workspace name or Working Folder path"""
+    try:
+        vbs_path = os.path.join(RESEARCH_STATION_DIR, "JC_TheGoodResearchStation.vbs")
         log_info(f"Launching JC_TheGoodResearchStation: {vbs_path} (target: {target_path})")
         if not os.path.exists(vbs_path):
             log_error(f"JC_TheGoodResearchStation script not found at: {vbs_path}")
             return False
         if target_path:
-            subprocess.Popen(f'wscript.exe "{vbs_path}" "{target_path}"', shell=True)
+            target_str = str(target_path)
+            if target_str.startswith("-"):
+                subprocess.Popen(f'wscript.exe "{vbs_path}" "--workspace={target_str}"', shell=True)
+            else:
+                subprocess.Popen(f'wscript.exe "{vbs_path}" "{target_str}"', shell=True)
         else:
             subprocess.Popen(f'wscript.exe "{vbs_path}"', shell=True)
         return True
