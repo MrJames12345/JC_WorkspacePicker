@@ -22,7 +22,7 @@
         "openChrome1": true,
         "chrome1Urls": [
             "https://keep.google.com/u/0/#NOTE/1PrnBn1ZdSc2N5KULxq65izl4unT-Iuk3h2iz1gXOHMq_uoQKTqRD-PS9cSwOtKw",
-            "https://gemini.google.com/u/1/app/fb579616c8ed3d9c"
+            "http://localhost:7789/?station=research_station&ws=2c7bf1b777859b71&sid=session_d657f2bd"
         ],
         "openChrome2": true,
         "chrome2Urls": [
@@ -48,7 +48,8 @@
         "commandChrome": "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --profile-directory=\"Profile 7\"",
         "openChrome1": true,
         "chrome1Urls": [
-            "https://vercel.com/aims-engineering/aims-inspection-test/deployments"
+            "https://vercel.com/aims-engineering/aims-inspection-test/deployments",
+            "http://localhost:7789/?station=research_station&ws=2c7bf1b777859b71&sid=session_2a5c57f9"
         ],
         "openChrome2": true,
         "chrome2Urls": [],
@@ -60,7 +61,10 @@
         "commandEdge": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --profile-directory=\"Profile 8\"",
         "commandChrome": "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --profile-directory=\"Profile 7\"",
         "openChrome1": true,
-        "chrome1Urls": [],
+        "chrome1Urls": [
+            "https://keep.google.com/u/0/#NOTE/1zQHqwNGvt9XxVEeOhnC3HntfP2-8fQmSi59jly083mw7dpvbARB_zPEk_Emu7dZR-K7o",
+            "http://localhost:7789/?station=research_station&ws=2c7bf1b777859b71&sid=session_2a5c57f9"
+        ],
         "openChrome2": true,
         "chrome2Urls": [
             "https://vercel.com/aims-engineering/aims-project-management-test/deployments",
@@ -78,7 +82,7 @@
         "openChrome1": true,
         "chrome1Urls": [
             "https://keep.google.com/u/0/#label/Veluro",
-            "https://gemini.google.com/u/1/app/48a9de26548ca915?pli=1"
+            "http://localhost:7789/?station=research_station&ws=2c7bf1b777859b71&sid=session_92447642"
         ],
         "openChrome2": true,
         "chrome2Urls": [
@@ -97,7 +101,7 @@
         "openChrome1": true,
         "chrome1Urls": [
             "https://keep.google.com/u/1/#NOTE/1a4Y3GyyjVP1KxH8FFHBIc9OTvy5aPjrKQ3XYJYrFPkGJf7uNJCTrkF5jdYmQgg",
-            "https://gemini.google.com/u/2/app/a12baa8e5bbbe552"
+            "http://localhost:7789/?station=research_station&ws=2c7bf1b777859b71&sid=session_15c7f732"
         ],
         "openChrome2": true,
         "chrome2Urls": [],
@@ -116,9 +120,20 @@
         "openChrome1": true,
         "chrome1Urls": [
             "https://keep.google.com/u/0/#label/Rolling%20Alarm",
-            "https://gemini.google.com/u/1/app/cecf66ec3cb1a6fb?authuser=jayms12345@gmail.com"
+            "http://localhost:7789/?station=research_station&ws=2c7bf1b777859b71&sid=session_fa6ea101"
         ],
         "openChrome2": true,
+        "chrome2Urls": [],
+        "openJCTheGoodWorkspace": true,
+        "openWorkspace": true
+    },
+    {
+        "name": "All Apps",
+        "commandEdge": "",
+        "commandChrome": "",
+        "openChrome1": false,
+        "chrome1Urls": [],
+        "openChrome2": false,
         "chrome2Urls": [],
         "openJCTheGoodWorkspace": true,
         "openWorkspace": true
