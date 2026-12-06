@@ -95,7 +95,7 @@
         "openWorkspace": true
     },
     {
-        "name": "habits_together",
+        "name": "streakvow",
         "commandEdge": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --profile-directory=\"Profile 5\"",
         "commandChrome": "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --profile-directory=\"Profile 9\"",
         "openChrome1": true,
@@ -106,7 +106,8 @@
         "openChrome2": true,
         "chrome2Urls": [],
         "openJCTheGoodWorkspace": true,
-        "openWorkspace": true
+        "openWorkspace": true,
+        "workspaceFile": "C:\\repo\\streakvow"
     },
     {
         "name": "MoneyBoys",
