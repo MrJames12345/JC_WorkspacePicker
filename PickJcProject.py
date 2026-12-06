@@ -4,7 +4,7 @@
 import os
 import sys
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, ttk
 import subprocess
 import threading
 import utils
@@ -97,14 +97,39 @@ def open_project(name, *, research_station=False):
         target = utils.resolve_project_target(REPO_DIR, name)
         logger.info(f"Resolved target for '{name}': {target}")
 
+        if not target or not os.path.exists(target):
+            logger.warn(f"Workspace target not found for project '{name}', prompting user to locate file...")
+            temp_root = None
+            parent_win = root
+            if parent_win is None or not parent_win.winfo_exists():
+                temp_root = tk.Tk()
+                temp_root.withdraw()
+                parent_win = temp_root
+            try:
+                chosen = filedialog.askopenfilename(
+                    parent=parent_win,
+                    title=f"Locate Workspace File - {name}",
+                    initialdir=REPO_DIR if os.path.isdir(REPO_DIR) else os.path.expanduser("~"),
+                    filetypes=[("Workspace files", "*.code-workspace"), ("All files", "*.*")],
+                )
+            finally:
+                if temp_root is not None:
+                    try:
+                        temp_root.destroy()
+                    except Exception:
+                        pass
+            if chosen and os.path.exists(chosen):
+                target = os.path.normpath(chosen)
+            else:
+                logger.info(f"Locate workspace cancelled for project '{name}'")
+                return
+
         if target:
             if utils.launch_jc_thegoodworkstation(target):
                 # Close the dashboard after launching
                 logger.info("Launch succeeded, closing window")
                 if root:
                     root.destroy()
-        else:
-            logger.warn(f"No target found for project: '{name}'")
     except Exception as e:
         logger.error(f"Error opening project: {e}")
         print(f"Error opening project: {e}")

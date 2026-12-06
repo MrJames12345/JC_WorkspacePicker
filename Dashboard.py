@@ -4,8 +4,9 @@
 import json
 import os
 import sys
+import tempfile
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, ttk
 import subprocess
 import threading
 from PIL import Image, ImageTk
@@ -16,6 +17,7 @@ logger.info("Starting Dashboard...")
 
 # Constants
 TITLE = "Dashboard"
+REPO_DIR = "C:\\repo"
 COLUMNS = 3
 PADDING_X = 15  # Horizontal padding between tiles
 PADDING_Y = 2   # Further reduced vertical padding between tiles
@@ -39,30 +41,63 @@ def launch_browser(command, open_chrome1=True, chrome1_urls=None, open_chrome2=T
         logger.error(f"Error launching browser: {e}")
         print(f"Error launching browser: {e}")
 
-def launch_editor(name):
-    """Launch JC_TheGoodWorkStation with the workspace file or folder if it exists"""
+def save_profiles():
+    """Atomically persist EDGE_PROFILES back to profiles.json."""
+    serialized = json.dumps(EDGE_PROFILES, indent=4) + "\n"
+    parent_dir = os.path.dirname(os.path.abspath(profiles_file_path))
+    tmp_path = None
     try:
-        logger.info(f"launch_editor called for profile: '{name}'")
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=parent_dir,
+            prefix=".profiles_",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp.write(serialized)
+            tmp.flush()
+            try:
+                os.fsync(tmp.fileno())
+            except Exception:
+                pass
+            tmp_path = tmp.name
+        os.replace(tmp_path, profiles_file_path)
+        tmp_path = None
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
-        # Use common util to resolve the target
-        repo_path = "C:\\repo"
-        target = utils.resolve_project_target(repo_path, name)
-        
-        # If target exists (either workspace file or project folder), launch it
+
+def launch_editor(profile_or_name, target_override=None):
+    """Launch JC_TheGoodWorkStation with the profile's workspace file or folder if it exists."""
+    try:
+        profile_name = profile_or_name.get("name", "") if isinstance(profile_or_name, dict) else str(profile_or_name)
+        logger.info(f"launch_editor called for profile: '{profile_name}' (override={target_override!r})")
+
+        if target_override and os.path.exists(target_override):
+            utils.launch_jc_thegoodworkstation(target_override)
+            return
+
+        target, missing = utils.resolve_profile_workspace_target(REPO_DIR, profile_or_name)
         if target:
             utils.launch_jc_thegoodworkstation(target)
         else:
-            logger.warn(f"No specific target found for profile: '{name}', launching default JC_TheGoodWorkStation")
-            utils.launch_jc_thegoodworkstation()
+            logger.warn(f"Workspace target missing for profile '{profile_name}': '{missing}'")
     except Exception as e:
         logger.error(f"Error launching editor: {e}")
         print(f"Error launching editor: {e}")
+
 
 def select_profile(profile, big_chrome_only=False):
     """Handle profile selection when a tile is clicked or Enter is pressed.
     Respects profile preferences for Chrome 1, Chrome 2, and JC_TheGoodWorkStation.
     When big_chrome_only=True (Alt+Click / Alt+Enter), opens only Chrome 2 (Large)
-    and skips Chrome 1 (Small) and JC_TheGoodWorkStation."""
+    and skips Chrome 1 (Small) and JC_TheGoodWorkStation.
+    If the workspace file does not exist anymore, prompts the user to locate it in the profile modal."""
     logger.info(f"select_profile called: name='{profile.get('name')}', big_chrome_only={big_chrome_only}")
 
     if big_chrome_only:
@@ -78,15 +113,31 @@ def select_profile(profile, big_chrome_only=False):
         chrome2_urls = profile.get("chrome2Urls", [])
         open_workspace = profile.get("openJCTheGoodWorkspace", profile.get("openWorkspace", True))
 
-    if open_chrome1 or open_chrome2:
+    resolved_workspace_target = None
+    if open_workspace:
+        resolved_workspace_target, missing_workspace = utils.resolve_profile_workspace_target(REPO_DIR, profile)
+        if missing_workspace is not None:
+            logger.warn(
+                f"Workspace file not found for profile '{profile.get('name')}': '{missing_workspace}'. "
+                f"Prompting user to locate file..."
+            )
+            open_edit_modal(
+                profile,
+                missing_workspace_path=missing_workspace,
+                on_launch_after_save=lambda p=profile, bco=big_chrome_only: select_profile(p, big_chrome_only=bco),
+            )
+            return
+
+    browser_command = (profile.get(PROFILE_COMMAND_KEY) or "").strip()
+    if (open_chrome1 or open_chrome2) and browser_command:
         logger.info(
-            f"Launching browser command for '{profile.get('name')}': {profile[PROFILE_COMMAND_KEY]} "
+            f"Launching browser command for '{profile.get('name')}': {browser_command} "
             f"(open_chrome1={open_chrome1}, chrome1_urls={chrome1_urls}, "
             f"open_chrome2={open_chrome2}, chrome2_urls={chrome2_urls})"
         )
         launch_thread = threading.Thread(
             target=launch_browser,
-            args=(profile[PROFILE_COMMAND_KEY],),
+            args=(browser_command,),
             kwargs={
                 "open_chrome1": open_chrome1,
                 "chrome1_urls": chrome1_urls,
@@ -100,8 +151,12 @@ def select_profile(profile, big_chrome_only=False):
         logger.info(f"Skipping browser launch for '{profile.get('name')}' (both Chrome 1 and 2 disabled)")
 
     if open_workspace:
-        logger.info(f"Launching editor for '{profile.get('name')}'")
-        editor_thread = threading.Thread(target=launch_editor, args=(profile["name"],))
+        logger.info(f"Launching editor for '{profile.get('name')}' -> '{resolved_workspace_target}'")
+        editor_thread = threading.Thread(
+            target=launch_editor,
+            args=(profile,),
+            kwargs={"target_override": resolved_workspace_target},
+        )
         editor_thread.daemon = False
         editor_thread.start()
     else:
@@ -193,12 +248,24 @@ def configure_custom_scrollbar(widget):
 root = None
 active_modal = None
 active_modal_close = None
+refresh_tiles_callback = None
 
-def open_edit_modal(profile):
-    """Open a modal dialog to edit profile settings:
+
+def open_edit_modal(
+    profile,
+    *,
+    missing_workspace_path=None,
+    on_launch_after_save=None,
+    on_cancel=None,
+    on_close=None,
+):
+    """Open a modal dialog to edit ALL profile settings from profiles.json (and locate a missing workspace file):
+    - Profile Name (name)
+    - Open JC_TheGoodWorkspace (openJCTheGoodWorkspace / openWorkspace) + Workspace File (workspaceFile)
+    - Chrome Command (commandChrome)
+    - Edge Command (commandEdge)
     - Open Chrome 1 (Small) + URL tiles list with '+' button to add new
     - Open Chrome 2 (Large) + URL tiles list with '+' button to add new
-    - Open JC_TheGoodWorkspace
     """
     global active_modal, active_modal_close
     if active_modal and active_modal.winfo_exists():
@@ -210,13 +277,22 @@ def open_edit_modal(profile):
         return
 
     profile_name = profile.get("name", "Unknown")
-    logger.info(f"Opening edit modal for profile '{profile_name}'")
+    is_locate_mode = missing_workspace_path is not None
+    logger.info(
+        f"Opening {'locate-workspace' if is_locate_mode else 'edit'} modal for profile '{profile_name}' "
+        f"(missing_workspace_path={missing_workspace_path!r})"
+    )
 
     modal = tk.Toplevel(root)
     active_modal = modal
-    modal.title(f"Edit Profile - {profile_name}")
+    modal.title(
+        f"Locate Workspace File - {profile_name}"
+        if is_locate_mode
+        else f"Edit Profile - {profile_name}"
+    )
     modal.configure(bg="#262626")
-    modal.transient(root)
+    if root and root.winfo_viewable():
+        modal.transient(root)
     modal.resizable(True, True)
 
     # Set icon
@@ -233,6 +309,10 @@ def open_edit_modal(profile):
             pass
 
     # Values from profile with defaults
+    name_var = tk.StringVar(value=str(profile.get("name") or ""))
+    workspace_file_var = tk.StringVar(value=str(profile.get("workspaceFile") or ""))
+    command_chrome_var = tk.StringVar(value=str(profile.get("commandChrome") or ""))
+    command_edge_var = tk.StringVar(value=str(profile.get("commandEdge") or ""))
     open_chrome1_var = tk.BooleanVar(value=bool(profile.get("openChrome1", True)))
     chrome1_urls = list(profile.get("chrome1Urls") or [])
     open_chrome2_var = tk.BooleanVar(value=bool(profile.get("openChrome2", True)))
@@ -241,25 +321,33 @@ def open_edit_modal(profile):
         value=bool(profile.get("openJCTheGoodWorkspace", profile.get("openWorkspace", True)))
     )
 
-    # Position modal centered over root
-    modal_w = 520
-    modal_h = 600
-    root.update_idletasks()
-    rx = root.winfo_x()
-    ry = root.winfo_y()
-    rw = root.winfo_width()
-    rh = root.winfo_height()
-    mx = max(0, rx + (rw - modal_w) // 2)
-    my = max(0, ry + (rh - modal_h) // 2)
-    modal.geometry(f"{modal_w}x{modal_h}+{mx}+{my}")
-    modal.minsize(440, 460)
+    # Position modal centered over root (or second monitor when root is hidden in CLI mode)
+    modal_w = 600
+    modal_h = 720 if is_locate_mode else 680
+    modal.minsize(500, 500)
+    if root and root.winfo_viewable():
+        root.update_idletasks()
+        rx = root.winfo_x()
+        ry = root.winfo_y()
+        rw = root.winfo_width()
+        rh = root.winfo_height()
+        mx = max(0, rx + (rw - modal_w) // 2)
+        my = max(0, ry + (rh - modal_h) // 2)
+        modal.geometry(f"{modal_w}x{modal_h}+{mx}+{my}")
+    else:
+        modal.geometry(f"{modal_w}x{modal_h}")
+        utils.center_window_on_second_monitor(modal)
 
     # Modal header
-    header_frame = tk.Frame(modal, bg="#262626", padx=36, pady=14)
+    header_frame = tk.Frame(modal, bg="#262626", padx=28, pady=14)
     header_frame.pack(side=tk.TOP, fill=tk.X)
     title_label = tk.Label(
         header_frame,
-        text=f"Edit Profile: {profile_name}",
+        text=(
+            f"Locate Workspace File: {profile_name}"
+            if is_locate_mode
+            else f"Edit Profile: {profile_name}"
+        ),
         font=("Segoe UI", 13, "bold"),
         fg="white",
         bg="#262626",
@@ -270,10 +358,22 @@ def open_edit_modal(profile):
     sep_top.pack(side=tk.TOP, fill=tk.X)
 
     # Modal footer (fixed at bottom)
-    footer_frame = tk.Frame(modal, bg="#1f1f1f", padx=36, pady=12)
+    footer_frame = tk.Frame(modal, bg="#1f1f1f", padx=28, pady=12)
     footer_frame.pack(side=tk.BOTTOM, fill=tk.X)
 
-    def close_modal():
+    error_label = tk.Label(
+        footer_frame,
+        text="",
+        font=("Segoe UI", 9),
+        fg="#ff6b6b",
+        bg="#1f1f1f",
+        anchor="w",
+        justify=tk.LEFT,
+        wraplength=310,
+    )
+    error_label.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
+
+    def close_modal(cancelled=True):
         global active_modal, active_modal_close
         if active_modal == modal:
             active_modal = None
@@ -287,52 +387,189 @@ def open_edit_modal(profile):
                 modal.destroy()
         except Exception:
             pass
-        try:
-            if root and root.winfo_exists():
-                root.focus_set()
-        except Exception:
-            pass
+        if cancelled and callable(on_cancel):
+            on_cancel()
+        if cancelled and callable(on_close):
+            on_close()
+        if not cancelled:
+            try:
+                if root and root.winfo_exists() and root.winfo_viewable():
+                    root.focus_set()
+            except Exception:
+                pass
 
     active_modal_close = close_modal
 
-    def save_and_close():
+    def _compute_initial_dir():
+        cur_ws = workspace_file_var.get().strip()
+        candidates = []
+        if cur_ws:
+            expanded = os.path.expandvars(os.path.expanduser(cur_ws))
+            if os.path.isdir(expanded):
+                candidates.append(expanded)
+            elif os.path.isdir(os.path.dirname(expanded)):
+                candidates.append(os.path.dirname(expanded))
+        if missing_workspace_path:
+            expanded_m = os.path.expandvars(os.path.expanduser(missing_workspace_path))
+            if os.path.isdir(expanded_m):
+                candidates.append(expanded_m)
+            elif os.path.isdir(os.path.dirname(expanded_m)):
+                candidates.append(os.path.dirname(expanded_m))
+        cur_name = name_var.get().strip() or profile_name
+        if cur_name:
+            candidates.append(os.path.join(REPO_DIR, cur_name))
+            if not cur_name.startswith("JC_"):
+                candidates.append(os.path.join(REPO_DIR, f"JC_{cur_name}"))
+        candidates.append(REPO_DIR)
+        candidates.append(os.path.expanduser("~"))
+        for cand in candidates:
+            if cand and os.path.isdir(cand):
+                return cand
+        return os.getcwd()
+
+    def browse_workspace_file():
+        chosen = filedialog.askopenfilename(
+            parent=modal,
+            title=f"Locate Workspace File - {name_var.get().strip() or profile_name}",
+            initialdir=_compute_initial_dir(),
+            filetypes=[("Workspace files", "*.code-workspace"), ("All files", "*.*")],
+        )
+        if chosen:
+            workspace_file_var.set(os.path.normpath(chosen))
+            error_label.config(text="")
+            refresh_workspace_status()
+
+    def browse_workspace_folder():
+        chosen = filedialog.askdirectory(
+            parent=modal,
+            title=f"Select Workspace Folder - {name_var.get().strip() or profile_name}",
+            initialdir=_compute_initial_dir(),
+            mustexist=True,
+        )
+        if chosen:
+            workspace_file_var.set(os.path.normpath(chosen))
+            error_label.config(text="")
+            refresh_workspace_status()
+
+    def clear_workspace_file():
+        workspace_file_var.set("")
+        error_label.config(text="")
+        refresh_workspace_status()
+
+    def save_and_close(launch_after=False):
+        new_name = name_var.get().strip()
+        if not new_name:
+            error_label.config(text="Profile Name cannot be empty.")
+            name_entry.focus_set()
+            return
+
+        for other in EDGE_PROFILES:
+            if other is not profile and str(other.get("name") or "").strip().lower() == new_name.lower():
+                error_label.config(text=f"A profile named '{new_name}' already exists.")
+                name_entry.focus_set()
+                return
+
+        ws_path = workspace_file_var.get().strip()
+        want_workspace = bool(open_workspace_var.get())
+
+        if launch_after and want_workspace:
+            candidate = {"name": new_name, "workspaceFile": ws_path}
+            resolved_target, still_missing = utils.resolve_profile_workspace_target(REPO_DIR, candidate)
+            if still_missing is not None or not resolved_target:
+                error_label.config(
+                    text="Workspace file still does not exist. Locate a valid file/folder or uncheck 'Open JC_TheGoodWorkspace'."
+                )
+                workspace_entry.focus_set()
+                return
+
+        profile["name"] = new_name
+        profile["commandEdge"] = command_edge_var.get().strip()
+        profile["commandChrome"] = command_chrome_var.get().strip()
+        if ws_path:
+            profile["workspaceFile"] = ws_path
+        else:
+            profile.pop("workspaceFile", None)
         profile["openChrome1"] = bool(open_chrome1_var.get())
         profile["chrome1Urls"] = [u.strip() for u in chrome1_urls if u.strip()]
         profile["openChrome2"] = bool(open_chrome2_var.get())
         profile["chrome2Urls"] = [u.strip() for u in chrome2_urls if u.strip()]
-        profile["openJCTheGoodWorkspace"] = bool(open_workspace_var.get())
-        profile["openWorkspace"] = bool(open_workspace_var.get())
+        profile["openJCTheGoodWorkspace"] = want_workspace
+        profile["openWorkspace"] = want_workspace
 
         try:
-            with open(profiles_file_path, "w", encoding="utf-8") as f:
-                json.dump(EDGE_PROFILES, f, indent=4)
-                f.write("\n")
+            save_profiles()
             logger.info(
-                f"Saved profile '{profile_name}': "
+                f"Saved profile '{new_name}': "
+                f"workspaceFile={profile.get('workspaceFile')!r}, "
                 f"openChrome1={profile['openChrome1']} ({len(profile['chrome1Urls'])} URLs), "
                 f"openChrome2={profile['openChrome2']} ({len(profile['chrome2Urls'])} URLs), "
                 f"openJCTheGoodWorkspace={profile['openJCTheGoodWorkspace']}"
             )
         except Exception as err:
             logger.error(f"Failed to write profiles.json: {err}")
+            error_label.config(text=f"Failed to save profiles.json: {err}")
+            return
 
-        close_modal()
+        if callable(refresh_tiles_callback):
+            try:
+                refresh_tiles_callback()
+            except Exception:
+                pass
 
-    save_btn = tk.Button(
-        footer_frame,
-        text="Save",
-        font=("Segoe UI", 9, "bold"),
-        fg="white",
-        bg="#2e7d32",
-        activebackground="#388e3c",
-        activeforeground="white",
-        relief=tk.FLAT,
-        cursor="hand2",
-        padx=18,
-        pady=4,
-        command=save_and_close,
-    )
-    save_btn.pack(side=tk.RIGHT)
+        close_modal(cancelled=False)
+        if launch_after and callable(on_launch_after_save):
+            on_launch_after_save()
+        if callable(on_close):
+            on_close()
+
+    if is_locate_mode and callable(on_launch_after_save):
+        save_open_btn = tk.Button(
+            footer_frame,
+            text="Save & Open",
+            font=("Segoe UI", 9, "bold"),
+            fg="white",
+            bg="#2e7d32",
+            activebackground="#388e3c",
+            activeforeground="white",
+            relief=tk.FLAT,
+            cursor="hand2",
+            padx=16,
+            pady=4,
+            command=lambda: save_and_close(launch_after=True),
+        )
+        save_open_btn.pack(side=tk.RIGHT)
+
+        save_only_btn = tk.Button(
+            footer_frame,
+            text="Save Only",
+            font=("Segoe UI", 9),
+            fg="#e0e0e0",
+            bg="#3b3b3b",
+            activebackground="#4c4c4c",
+            activeforeground="white",
+            relief=tk.FLAT,
+            cursor="hand2",
+            padx=12,
+            pady=4,
+            command=lambda: save_and_close(launch_after=False),
+        )
+        save_only_btn.pack(side=tk.RIGHT, padx=(0, 8))
+    else:
+        save_btn = tk.Button(
+            footer_frame,
+            text="Save",
+            font=("Segoe UI", 9, "bold"),
+            fg="white",
+            bg="#2e7d32",
+            activebackground="#388e3c",
+            activeforeground="white",
+            relief=tk.FLAT,
+            cursor="hand2",
+            padx=18,
+            pady=4,
+            command=lambda: save_and_close(launch_after=False),
+        )
+        save_btn.pack(side=tk.RIGHT)
 
     cancel_btn = tk.Button(
         footer_frame,
@@ -346,7 +583,7 @@ def open_edit_modal(profile):
         cursor="hand2",
         padx=14,
         pady=4,
-        command=close_modal,
+        command=lambda: close_modal(cancelled=True),
     )
     cancel_btn.pack(side=tk.RIGHT, padx=(0, 8))
 
@@ -389,12 +626,8 @@ def open_edit_modal(profile):
 
     body_canvas.bind("<Configure>", _on_canvas_configure)
 
-    # Centered unit frame: all fields live in this single unit, centered in the main container
     unit_frame = tk.Frame(form_frame, bg="#262626")
-    unit_frame.pack(anchor="center", padx=36, pady=(12, 16))
-
-    unit_spacer = tk.Frame(unit_frame, width=380, height=0, bg="#262626")
-    unit_spacer.pack()
+    unit_frame.pack(fill=tk.X, expand=True, padx=28, pady=(12, 16))
 
     def _update_scroll():
         modal.update_idletasks()
@@ -407,9 +640,264 @@ def open_edit_modal(profile):
         if body_canvas.winfo_exists():
             body_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
+    modal.bind("<MouseWheel>", _on_mousewheel)
     body_canvas.bind("<MouseWheel>", _on_mousewheel)
     form_frame.bind("<MouseWheel>", _on_mousewheel)
     unit_frame.bind("<MouseWheel>", _on_mousewheel)
+
+    def _make_entry(parent_w, textvariable):
+        ent = tk.Entry(
+            parent_w,
+            textvariable=textvariable,
+            font=("Segoe UI", 9),
+            fg="white",
+            bg="#1c1c1c",
+            insertbackground="white",
+            relief=tk.SOLID,
+            bd=1,
+            highlightthickness=1,
+            highlightbackground="#3a3a3a",
+            highlightcolor="#7ec7d2",
+        )
+        return ent
+
+    def _make_small_btn(parent_w, text, command, bg="#333333", fg="#e0e0e0", active_bg="#444444"):
+        return tk.Button(
+            parent_w,
+            text=text,
+            font=("Segoe UI", 9, "bold" if bg != "#333333" else "normal"),
+            fg=fg,
+            bg=bg,
+            activebackground=active_bg,
+            activeforeground="white",
+            relief=tk.FLAT,
+            cursor="hand2",
+            padx=9,
+            pady=3,
+            command=command,
+        )
+
+    def _make_section_divider():
+        div = tk.Frame(unit_frame, bg="#353535", height=1)
+        div.pack(fill=tk.X, pady=(10, 8))
+
+    # --- Missing Workspace Alert Banner (only in locate mode) ---
+    banner_frame = None
+    banner_title = None
+    banner_path_lbl = None
+    banner_sub = None
+    if is_locate_mode:
+        banner_frame = tk.Frame(
+            unit_frame,
+            bg="#3b1d1d",
+            highlightbackground="#991b1b",
+            highlightthickness=1,
+            padx=12,
+            pady=10,
+        )
+        banner_frame.pack(fill=tk.X, pady=(0, 12))
+
+        banner_top = tk.Frame(banner_frame, bg="#3b1d1d")
+        banner_top.pack(fill=tk.X)
+
+        banner_title = tk.Label(
+            banner_top,
+            text="⚠ Workspace file not found",
+            font=("Segoe UI", 10, "bold"),
+            fg="#fca5a5",
+            bg="#3b1d1d",
+            anchor="w",
+        )
+        banner_title.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        banner_locate_btn = _make_small_btn(
+            banner_top,
+            "Locate File...",
+            browse_workspace_file,
+            bg="#b45309",
+            fg="white",
+            active_bg="#d97706",
+        )
+        banner_locate_btn.pack(side=tk.RIGHT)
+
+        banner_path_lbl = tk.Label(
+            banner_frame,
+            text=str(missing_workspace_path),
+            font=("Consolas", 9),
+            fg="#fde68a",
+            bg="#3b1d1d",
+            anchor="w",
+            justify=tk.LEFT,
+            wraplength=510,
+        )
+        banner_path_lbl.pack(fill=tk.X, pady=(4, 2))
+
+        banner_sub = tk.Label(
+            banner_frame,
+            text="Locate the workspace file below (or update profile settings), then click Save & Open.",
+            font=("Segoe UI", 9),
+            fg="#e5e7eb",
+            bg="#3b1d1d",
+            anchor="w",
+            justify=tk.LEFT,
+            wraplength=510,
+        )
+        banner_sub.pack(fill=tk.X)
+
+    # --- Workspace Section (openJCTheGoodWorkspace / openWorkspace + workspaceFile) ---
+    ws_header_row = tk.Frame(unit_frame, bg="#262626")
+    ws_header_row.pack(fill=tk.X, pady=(2, 4))
+
+    cb3 = tk.Checkbutton(
+        ws_header_row,
+        text="Open JC_TheGoodWorkspace",
+        variable=open_workspace_var,
+        font=("Segoe UI", 10, "bold"),
+        fg="white",
+        bg="#262626",
+        selectcolor="#1a1a1a",
+        activebackground="#262626",
+        activeforeground="white",
+        cursor="hand2",
+        padx=0,
+        bd=0,
+        highlightthickness=0,
+    )
+    cb3.pack(anchor="w")
+
+    ws_label = tk.Label(
+        unit_frame,
+        text="Workspace File (optional — leave blank to auto-resolve from Profile Name):",
+        font=("Segoe UI", 9),
+        fg="#bdbdbd",
+        bg="#262626",
+        anchor="w",
+    )
+    ws_label.pack(fill=tk.X, pady=(2, 3))
+
+    ws_input_row = tk.Frame(unit_frame, bg="#262626")
+    ws_input_row.pack(fill=tk.X)
+
+    workspace_entry = _make_entry(ws_input_row, workspace_file_var)
+    workspace_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=4, padx=(0, 6))
+
+    btn_browse_file = _make_small_btn(ws_input_row, "Browse...", browse_workspace_file, bg="#1d4ed8", fg="white", active_bg="#2563eb")
+    btn_browse_file.pack(side=tk.LEFT, padx=(0, 4))
+
+    btn_browse_folder = _make_small_btn(ws_input_row, "Folder...", browse_workspace_folder)
+    btn_browse_folder.pack(side=tk.LEFT, padx=(0, 4))
+
+    btn_clear_ws = _make_small_btn(ws_input_row, "Clear", clear_workspace_file)
+    btn_clear_ws.pack(side=tk.LEFT)
+
+    workspace_status_lbl = tk.Label(
+        unit_frame,
+        text="",
+        font=("Segoe UI", 8),
+        fg="#9ca3af",
+        bg="#262626",
+        anchor="w",
+        justify=tk.LEFT,
+        wraplength=520,
+    )
+    workspace_status_lbl.pack(fill=tk.X, pady=(4, 2))
+
+    def refresh_workspace_status(*_args):
+        cur_name = name_var.get().strip() or profile_name
+        cur_ws = workspace_file_var.get().strip()
+        if cur_ws:
+            expanded = os.path.expandvars(os.path.expanduser(cur_ws))
+            if os.path.isfile(expanded):
+                workspace_status_lbl.config(text=f"✓ File found: {expanded}", fg="#86efac")
+                found_ok = True
+            elif os.path.isdir(expanded):
+                workspace_status_lbl.config(text=f"✓ Folder found: {expanded}", fg="#86efac")
+                found_ok = True
+            else:
+                workspace_status_lbl.config(text=f"✕ Path does not exist on disk: {cur_ws}", fg="#fca5a5")
+                found_ok = False
+        else:
+            target, missing = utils.resolve_profile_workspace_target(REPO_DIR, {"name": cur_name})
+            if target:
+                kind = "File" if os.path.isfile(target) else "Folder"
+                workspace_status_lbl.config(text=f"Auto-resolved ({kind}): {target}", fg="#7ec7d2")
+                found_ok = True
+            else:
+                workspace_status_lbl.config(
+                    text=f"⚠ Auto-resolve could not find a workspace for '{cur_name}' (expected: {missing})",
+                    fg="#fbbf24",
+                )
+                found_ok = False
+
+        if banner_frame is not None and banner_title is not None and banner_path_lbl is not None and banner_sub is not None:
+            if found_ok:
+                bg_ok = "#173823"
+                banner_frame.config(bg=bg_ok, highlightbackground="#2e7d32")
+                for w in banner_frame.winfo_children():
+                    if isinstance(w, (tk.Frame, tk.Label)):
+                        w.config(bg=bg_ok)
+                banner_title.config(text="✓ Workspace target located", fg="#86efac", bg=bg_ok)
+                banner_path_lbl.config(text=cur_ws or (utils.resolve_profile_workspace_target(REPO_DIR, {"name": cur_name})[0] or ""), fg="#d1fae5", bg=bg_ok)
+                banner_sub.config(text="Click Save & Open to save this profile and launch.", fg="#e5e7eb", bg=bg_ok)
+            else:
+                bg_err = "#3b1d1d"
+                banner_frame.config(bg=bg_err, highlightbackground="#991b1b")
+                for w in banner_frame.winfo_children():
+                    if isinstance(w, (tk.Frame, tk.Label)):
+                        w.config(bg=bg_err)
+                banner_title.config(text="⚠ Workspace file not found", fg="#fca5a5", bg=bg_err)
+                banner_path_lbl.config(text=cur_ws or str(missing_workspace_path), fg="#fde68a", bg=bg_err)
+                banner_sub.config(
+                    text="Locate the workspace file below (or update profile settings), then click Save & Open.",
+                    fg="#e5e7eb",
+                    bg=bg_err,
+                )
+
+    workspace_file_var.trace_add("write", refresh_workspace_status)
+    name_var.trace_add("write", refresh_workspace_status)
+
+    _make_section_divider()
+
+    # --- Profile Identity & Browser Commands (name, commandChrome, commandEdge) ---
+    name_lbl = tk.Label(
+        unit_frame,
+        text="Profile Name:",
+        font=("Segoe UI", 9, "bold"),
+        fg="white",
+        bg="#262626",
+        anchor="w",
+    )
+    name_lbl.pack(fill=tk.X, pady=(0, 3))
+    name_entry = _make_entry(unit_frame, name_var)
+    name_entry.pack(fill=tk.X, ipady=4, pady=(0, 8))
+
+    chrome_cmd_suffix = " (Active)" if browser_to_use == "chrome" else ""
+    chrome_cmd_lbl = tk.Label(
+        unit_frame,
+        text=f"Chrome Command{chrome_cmd_suffix}:",
+        font=("Segoe UI", 9, "bold"),
+        fg="#7ec7d2" if browser_to_use == "chrome" else "white",
+        bg="#262626",
+        anchor="w",
+    )
+    chrome_cmd_lbl.pack(fill=tk.X, pady=(0, 3))
+    chrome_cmd_entry = _make_entry(unit_frame, command_chrome_var)
+    chrome_cmd_entry.pack(fill=tk.X, ipady=4, pady=(0, 8))
+
+    edge_cmd_suffix = " (Active)" if browser_to_use == "edge" else ""
+    edge_cmd_lbl = tk.Label(
+        unit_frame,
+        text=f"Edge Command{edge_cmd_suffix}:",
+        font=("Segoe UI", 9, "bold"),
+        fg="#7ec7d2" if browser_to_use == "edge" else "white",
+        bg="#262626",
+        anchor="w",
+    )
+    edge_cmd_lbl.pack(fill=tk.X, pady=(0, 3))
+    edge_cmd_entry = _make_entry(unit_frame, command_edge_var)
+    edge_cmd_entry.pack(fill=tk.X, ipady=4, pady=(0, 2))
+
+    _make_section_divider()
 
     # URL Section Builder with drag up/down reordering
     def create_url_section(parent_container, urls_list):
@@ -460,7 +948,7 @@ def open_edit_modal(profile):
                     )
                     handle.pack(side=tk.LEFT)
 
-                    disp_url = url if len(url) <= 45 else url[:42] + "..."
+                    disp_url = url if len(url) <= 58 else url[:55] + "..."
                     lbl = tk.Label(
                         tile,
                         text=disp_url,
@@ -664,9 +1152,9 @@ def open_edit_modal(profile):
         render_tiles()
         return tiles_frame
 
-    # --- Field 1: Open Chrome 1 (Small) ---
+    # --- Open Chrome 1 (Small) + chrome1Urls ---
     cb_frame1 = tk.Frame(unit_frame, bg="#262626")
-    cb_frame1.pack(fill=tk.X, pady=(4, 2))
+    cb_frame1.pack(fill=tk.X, pady=(2, 2))
 
     cb1 = tk.Checkbutton(
         cb_frame1,
@@ -699,7 +1187,7 @@ def open_edit_modal(profile):
     if open_chrome1_var.get():
         c1_urls_wrapper.pack(fill=tk.X, pady=(2, 8), after=cb_frame1)
 
-    # --- Field 2: Open Chrome 2 (Large) ---
+    # --- Open Chrome 2 (Large) + chrome2Urls ---
     cb_frame2 = tk.Frame(unit_frame, bg="#262626")
     cb_frame2.pack(fill=tk.X, pady=(8, 2))
 
@@ -734,41 +1222,32 @@ def open_edit_modal(profile):
     if open_chrome2_var.get():
         c2_urls_wrapper.pack(fill=tk.X, pady=(2, 8), after=cb_frame2)
 
-    # --- Field 3: Open JC_TheGoodWorkspace ---
-    cb_frame3 = tk.Frame(unit_frame, bg="#262626")
-    cb_frame3.pack(fill=tk.X, pady=(10, 8))
-
-    cb3 = tk.Checkbutton(
-        cb_frame3,
-        text="Open JC_TheGoodWorkspace",
-        variable=open_workspace_var,
-        font=("Segoe UI", 10, "bold"),
-        fg="white",
-        bg="#262626",
-        selectcolor="#1a1a1a",
-        activebackground="#262626",
-        activeforeground="white",
-        cursor="hand2",
-        padx=0,
-        bd=0,
-        highlightthickness=0,
-    )
-    cb3.pack(anchor="w")
+    refresh_workspace_status()
 
     def _on_modal_escape(event=None):
         logger.info(f"Escape pressed in edit modal for '{profile_name}', closing modal only...")
-        close_modal()
+        close_modal(cancelled=True)
         return "break"
 
-    modal.protocol("WM_DELETE_WINDOW", close_modal)
+    def _on_modal_ctrl_s(event=None):
+        save_and_close(launch_after=bool(is_locate_mode and callable(on_launch_after_save)))
+        return "break"
+
+    modal.protocol("WM_DELETE_WINDOW", lambda: close_modal(cancelled=True))
     modal.bind("<Escape>", _on_modal_escape)
+    modal.bind("<Control-s>", _on_modal_ctrl_s)
+    modal.bind("<Control-S>", _on_modal_ctrl_s)
 
     modal.grab_set()
-    modal.focus_set()
+    if is_locate_mode:
+        workspace_entry.focus_set()
+        workspace_entry.selection_range(0, tk.END)
+    else:
+        modal.focus_set()
     _update_scroll()
 
 def create_dashboard():
-    global root
+    global root, refresh_tiles_callback
     # Create the main window
     root = tk.Tk()
     utils.install_tk_exception_handler(root, logger)
@@ -1109,6 +1588,7 @@ def create_dashboard():
     root.bind_all("<Escape>", _on_escape)
 
     # Populate initial tiles
+    refresh_tiles_callback = populate_tiles
     populate_tiles()
 
     # Calculate the window size based on the grid
@@ -1146,7 +1626,34 @@ if __name__ == "__main__":
             if matched_profile:
                 logger.info(f"Direct profile launch via CLI: '{matched_profile.get('name')}', editor={cli_args.editor}")
                 if cli_args.editor:
-                    launch_editor(matched_profile["name"])
+                    target, missing = utils.resolve_profile_workspace_target(REPO_DIR, matched_profile)
+                    if target:
+                        launch_editor(matched_profile, target_override=target)
+                    else:
+                        logger.warn(
+                            f"CLI editor launch: workspace file missing for '{matched_profile.get('name')}': '{missing}'. "
+                            f"Opening locate modal..."
+                        )
+                        root = tk.Tk()
+                        utils.install_tk_exception_handler(root, logger)
+                        root.withdraw()
+
+                        def _cli_launch_after():
+                            t, _m = utils.resolve_profile_workspace_target(REPO_DIR, matched_profile)
+                            if t:
+                                launch_editor(matched_profile, target_override=t)
+
+                        def _cli_close():
+                            if root and root.winfo_exists():
+                                root.destroy()
+
+                        open_edit_modal(
+                            matched_profile,
+                            missing_workspace_path=missing,
+                            on_launch_after_save=_cli_launch_after,
+                            on_close=_cli_close,
+                        )
+                        root.mainloop()
                 else:
                     launch_browser(
                         matched_profile[PROFILE_COMMAND_KEY],

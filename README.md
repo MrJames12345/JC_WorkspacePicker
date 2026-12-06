@@ -7,14 +7,17 @@ To see current profile number:
 - **Monitor 1 window**: `{"x": 18, "y": 24, "width": 871, "height": 1639}` (`left=18, top=24, right=889, bottom=1663`)
 - **Monitor 2 window**: `{"x": 3090, "y": 24, "width": 2155, "height": 1639}` (`left=3090, top=24, right=5245, bottom=1663`)
 
-### Profile Editing Modal
-- **Shift + Click** on any profile tile (or press **Shift + Enter** on the matched profile) to open the edit modal.
+### Profile Editing & Missing Workspace Modal
+- **Shift + Click** on any profile tile (or press **Shift + Enter** on the matched profile) to open the profile settings modal.
 - **Alt + Click** on any profile tile (or press **Alt + Enter** on the matched profile) to launch **only Chrome 2 (Large)**, skipping Chrome 1 (Small) and JC_TheGoodWorkStation.
-- Configurable options:
+- If a profile's workspace file or target no longer exists on disk when attempting to open it, the modal opens automatically in **Locate Workspace File** mode with a warning banner, `Locate File...` / `Browse...` / `Folder...` pickers, and a **Save & Open** action.
+- Configurable options (all persisted directly to `profiles.json`):
+  - **Open JC_TheGoodWorkspace**: Toggle whether to launch JC_TheGoodWorkStation with the profile's workspace/folder.
+  - **Workspace File** (`workspaceFile`): Explicit `.code-workspace` file or project folder path with file/folder pickers, clear button, and live on-disk status (leave blank to auto-resolve from Profile Name).
+  - **Profile Name** (`name`): Editable profile display/lookup name.
+  - **Chrome Command** (`commandChrome`) & **Edge Command** (`commandEdge`): Editable browser launch commands (with `(Active)` highlighted for the browser configured in `settings.json`).
   - **Open Chrome 1 (Small)**: Toggle Monitor 1 browser window. When ticked, displays the list of URL tiles to open on this window, with drag-and-drop reordering (drag `::` handle or tile up/down), a `+` button to add URLs, and `✕` to delete.
   - **Open Chrome 2 (Large)**: Toggle Monitor 2 browser window. When ticked, displays the list of URL tiles to open on this window, with drag-and-drop reordering (drag `::` handle or tile up/down), a `+` button to add URLs, and `✕` to delete.
-  - **Open JC_TheGoodWorkspace**: Toggle whether to launch JC_TheGoodWorkStation with the profile's workspace/folder.
-- Settings are saved directly to `profiles.json`.
 
 ---
 

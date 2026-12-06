@@ -769,6 +769,10 @@ def launch_browser_with_geometry(
 
 def resolve_project_target(repo_dir, name):
     """Resolve the best target (workspace or folder) for a project name"""
+    if str(name or "").strip().lower() in ("all", "all apps", "allapps", "#allapps"):
+        all_ws = os.path.join(repo_dir, "#AllApps.code-workspace")
+        return all_ws if os.path.exists(all_ws) else repo_dir
+
     candidates = [name]
     if not name.startswith("JC_"):
         candidates.append(f"JC_{name}")
@@ -787,6 +791,50 @@ def resolve_project_target(repo_dir, name):
             return project_path
 
     return None
+
+
+def expected_workspace_hint(repo_dir, name):
+    """Return the conventional workspace file path string for a profile name when auto-resolution misses."""
+    cleaned = str(name or "").strip()
+    if cleaned.lower() in ("all", "all apps", "allapps", "#allapps"):
+        return os.path.join(repo_dir, "#AllApps.code-workspace")
+    if not cleaned:
+        return repo_dir
+    return os.path.join(repo_dir, cleaned, f"#{cleaned}.code-workspace")
+
+
+def resolve_profile_workspace_target(repo_dir, profile):
+    """Resolve a profile's workspace file or project folder.
+
+    Returns ``(target_path, missing_path)``:
+    - ``(existing_path, None)`` when the configured ``workspaceFile`` or auto-resolved target exists on disk.
+    - ``(None, missing_path)`` when an explicit ``workspaceFile`` no longer exists on disk or no target
+      could be auto-resolved for the profile.
+    """
+    if isinstance(profile, dict):
+        name = str(profile.get("name") or "").strip()
+        configured = str(profile.get("workspaceFile") or "").strip()
+    else:
+        name = str(profile or "").strip()
+        configured = ""
+
+    if configured:
+        expanded = os.path.expandvars(os.path.expanduser(configured))
+        if os.path.exists(expanded):
+            return (expanded, None)
+        return (None, configured)
+
+    if name.lower() in ("all", "all apps", "allapps", "#allapps"):
+        all_ws = os.path.join(repo_dir, "#AllApps.code-workspace")
+        if os.path.exists(all_ws):
+            return (all_ws, None)
+        return (None, all_ws)
+
+    resolved = resolve_project_target(repo_dir, name)
+    if resolved and os.path.exists(resolved):
+        return (resolved, None)
+
+    return (None, expected_workspace_hint(repo_dir, name))
 
 def center_window_on_second_monitor(window):
     """Position the tkinter window in the center of the second monitor, or the primary monitor if only one is connected, and show it."""
