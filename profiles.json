@@ -35,7 +35,18 @@
     {
         "name": "NGrave",
         "commandEdge": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --profile-directory=\"Profile 3\"",
-        "commandChrome": "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --profile-directory=\"Profile 5\""
+        "commandChrome": "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --profile-directory=\"Profile 5\"",
+        "openChrome1": true,
+        "chrome1Urls": [],
+        "openChrome2": true,
+        "chrome2Urls": [
+            "https://vercel.com/mrjames12345s-projects/ngrave-test/deployments",
+            "https://ngrave-test.vercel.app/",
+            "https://vercel.com/mrjames12345s-projects/ngrave/deployments",
+            "https://ngrave.vercel.app/"
+        ],
+        "openJCTheGoodWorkspace": true,
+        "openWorkspace": true
     },
     {
         "name": "YTMusicAutomator",
@@ -52,7 +63,12 @@
             "http://localhost:7789/?station=research_station&ws=2c7bf1b777859b71&sid=session_2a5c57f9"
         ],
         "openChrome2": true,
-        "chrome2Urls": [],
+        "chrome2Urls": [
+            "https://vercel.com/aims-engineering/aims-inspection-test/deployments",
+            "https://aims-inspection-test.vercel.app/login",
+            "https://vercel.com/aims-engineering/aims-building-app/deployments",
+            "https://building.aimsengineering.com.au/customer"
+        ],
         "openJCTheGoodWorkspace": true,
         "openWorkspace": true
     },
